@@ -1,10 +1,15 @@
-// ESM MODULE VERSION – Using Geoapify Static Map API
+// ESM MODULE VERSION — Using Geoapify Static Map API
 import { put } from "@vercel/blob";
 import Sharp from "sharp";
 import * as turf from "@turf/turf";
+// FIXED: Remove require() for ESM module
+// const fs = require('fs');
 
 // ------------------ CONFIG ------------------
 const GEOAPIFY_API_KEY = process.env.GEOAPIFY_API_KEY || "0162fc7728614ac6b1b1eea1172c27de";
+
+const EARTH_RADIUS = 6378137;
+const EARTH_CIRCUMFERENCE = 2 * Math.PI * EARTH_RADIUS;
 
 // Map dimensions (2x scale for high DPI)
 const MAP_CONFIG = {
@@ -12,7 +17,7 @@ const MAP_CONFIG = {
   height: 2040,
   scaleFactor: 2,
   finalWidth: 4800,   // 16" @ 300dpi
-  finalHeight: 2400  // 12" @ 300dpi
+  finalHeight: 2400   // 12" @ 300dpi
 };
 
 // Style configurations for different themes
@@ -130,7 +135,7 @@ const MAP_STYLES = {
     }
   },
   night: {
-    style: "dark-matter",  // Placeholder - adjust based on Geoapify's dark styles
+    style: "dark-matter",
     customization: {
       "background": "#0b121c",
       "water": "#1a2633",
@@ -138,7 +143,7 @@ const MAP_STYLES = {
     }
   },
   modern: {
-    style: "positron",  // Placeholder
+    style: "positron",
     customization: {
       "background": "#f7fafc",
       "water": "#cbd5e0",
@@ -205,20 +210,90 @@ export default async function handler(req, res) {
       .png({ quality: 95, compressionLevel: 6 })
       .toBuffer();
 
+    // FIXED: Calculate map bounds with correct parameters
+    const mapBounds = getMapBounds(fromAirport, toAirport, MAP_CONFIG.finalWidth, MAP_CONFIG.finalHeight);
+
+    // UNCOMMENT FOR PIXEL CONVERSION DEBUGGING
+    const toAirportCoords = geoToPixel(toAirport.lat, toAirport.lon, mapBounds);
+    const fromAirportCoords = geoToPixel(fromAirport.lat, fromAirport.lon, mapBounds);
+    console.log(`From airport pixel coords: x=${fromAirportCoords.x}, y=${fromAirportCoords.y}`);
+    console.log(`To airport pixel coords: x=${toAirportCoords.x}, y=${toAirportCoords.y}`);
+
+    // Save data to transfer to python
+    const pythonData = {
+      mapBounds: mapBounds,
+      toAirportCoords: toAirportCoords,
+      fromAirportCoords: fromAirportCoords,
+      imagePath: 'path/to/your/map/image.png' // path to the generated map image
+    };  
+
+    // FIXED: Use Vercel Blob storage instead of fs.writeFileSync
+    const jsonfilename = `orders/${orderId}.json`;
+    const { url: jsonurl } = await put(jsonfilename, JSON.stringify(pythonData), {
+      access: "public",
+    });
+
     // Step 3: Upload to Vercel Blob storage
-    const filename = `orders/${orderId}.png`;
-    const { url } = await put(filename, finalImageBuffer, {
+    const imagefilename = `orders/${orderId}.png`;
+    const { url } = await put(imagefilename, finalImageBuffer, {
       access: "public",
       contentType: "image/png",
     });
 
-    console.log("✅ Final image saved to:", url);
+    console.log("✅ JSON data saved to:", jsonurl);
+    console.log("✅ Map image saved to:", url);
 
-    return res.status(200).json({ success: true, imageUrl: url });
+    return res.status(200).json({ success: true, imageUrl: url, jsonUrl: jsonurl });
   } catch (err) {
     console.error("--- ERROR ---", err);
     return res.status(500).send(`Error generating map: ${err.message}`);
   }
+}
+
+// ------------------ Geographical Coordinates to Pixel Coordinates
+
+function getMapBounds(fromAirport, toAirport, mapWidth, mapHeight) {
+    // Find centre point coordinates
+    const adjustedCenter = handleAntimeridianCenter(fromAirport, toAirport);
+
+    // Get zoom level
+    const zoom = calculateOptimalZoom(fromAirport, toAirport);
+    
+    // Calculate resolution (meters per pixel at this zoom level)
+    const resolution = EARTH_CIRCUMFERENCE / Math.pow(2, zoom + 8);
+    
+    // Calculate the geographical extent
+    const metersPerPixelX = resolution * Math.cos(adjustedCenter.lat * Math.PI / 180);
+    const metersPerPixelY = resolution;
+    
+    // Half dimensions in meters
+    const halfWidthMeters = (mapWidth / 2) * metersPerPixelX;
+    const halfHeightMeters = (mapHeight / 2) * metersPerPixelY;
+    
+    // Convert center to Web Mercator
+    const centerX = adjustedCenter.lon * EARTH_RADIUS * Math.PI / 180;
+    const centerY = EARTH_RADIUS * Math.log(Math.tan(Math.PI / 4 + adjustedCenter.lat * Math.PI / 360));
+    
+    // Calculate bounds in Web Mercator
+    const leftBound = centerX - halfWidthMeters;
+    const rightBound = centerX + halfWidthMeters;
+    const topBound = centerY + halfHeightMeters;
+    const bottomBound = centerY - halfHeightMeters;
+    
+    return { leftBound, rightBound, topBound, bottomBound, mapWidth, mapHeight };
+}
+
+// FIXED: Pixel coordinates function - removed incorrect parameter usage
+function geoToPixel(lat, lng, bounds) {
+    // Convert target coordinates to Web Mercator
+    const targetX = lng * EARTH_RADIUS * Math.PI / 180;
+    const targetY = EARTH_RADIUS * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
+    
+    // Convert to pixel coordinates using the bounds
+    const pixelX = ((targetX - bounds.leftBound) / (bounds.rightBound - bounds.leftBound)) * bounds.mapWidth;
+    const pixelY = ((bounds.topBound - targetY) / (bounds.topBound - bounds.bottomBound)) * bounds.mapHeight;
+    
+    return { x: Math.round(pixelX), y: Math.round(pixelY) };
 }
 
 // ------------------ GEOAPIFY API INTEGRATION ------------------
