@@ -1,396 +1,303 @@
-// ESM MODULE VERSION — Using Geoapify Static Map API
-import { put } from "@vercel/blob";
-import Sharp from "sharp";
-import * as turf from "@turf/turf";
-// FIXED: Remove require() for ESM module
-// const fs = require('fs');
+/**
+ * Vercel Serverless Function: Base Poster Generator with Idempotency Protection
+ * This version prevents duplicate processing of the same Shopify order
+ */
 
-// ------------------ CONFIG ------------------
+// --- IMPORTS ---
+import { put, list } from "@vercel/blob";
+import Sharp from "sharp";
+import { geoMercator, geoPath } from "d3-geo";
+
+// In-memory cache for processed orders (resets on cold starts)
+const processedOrders = new Set();
+
+// ------------------ CONFIGURATION ------------------
 const GEOAPIFY_API_KEY = process.env.GEOAPIFY_API_KEY || "0162fc7728614ac6b1b1eea1172c27de";
 
-const EARTH_RADIUS = 6378137;
-const EARTH_CIRCUMFERENCE = 2 * Math.PI * EARTH_RADIUS;
-
-// Map dimensions (2x scale for high DPI)
-const MAP_CONFIG = {
-  width: 4080,
-  height: 2040,
-  scaleFactor: 2,
-  finalWidth: 4800,   // 16" @ 300dpi
-  finalHeight: 2400   // 12" @ 300dpi
+const POSTER_CONFIG = {
+  width: 4800,
+  height: 3600,
+  backgroundColor: '#faf3e0',
+  mapMargin: { top: 780, right: 360, bottom: 780, left: 360 },
+  fontColor: '#706253',
 };
 
-// Style configurations for different themes
+const MAP_IMAGE_CONFIG = {
+  width: POSTER_CONFIG.width - POSTER_CONFIG.mapMargin.left - POSTER_CONFIG.mapMargin.right,
+  height: POSTER_CONFIG.height - POSTER_CONFIG.mapMargin.top - POSTER_CONFIG.mapMargin.bottom,
+  padding: 150
+};
+
+const BASE_MAP_CONFIG = { width: 4080, height: 2040, scaleFactor: 1 };
+
 const MAP_STYLES = {
   vintage: {
     style: "osm-bright-smooth",
-    customization: {
-      "background": "#e9d8a6",
-      "water": "#dce3e5",
-      "boundary-land-level-2": "#b08968",
-      // All features to hide (same for all styles)
-      "landcover-glacier": "none",
-      "park": "none",
-      "park-outline": "none",
-      "landuse-cemetery": "none",
-      "landuse-hospital": "none",
-      "landuse-school": "none",
-      "landuse-railway": "none",
-      "landcover-wood": "none",
-      "landcover-grass": "none",
-      "landcover-grass-park": "none",
-      "waterway_tunnel": "none",
-      "waterway-other": "none",
-      "waterway-stream-canal": "none",
-      "waterway-river": "none",
-      "landcover-ice-shelf": "none",
-      "building": "none",
-      "building-top": "none",
-      "tunnel-service-track-casing": "none",
-      "tunnel-minor-casing": "none",
-      "tunnel-secondary-tertiary-casing": "none",
-      "tunnel-trunk-primary-casing": "none",
-      "tunnel-motorway-casing": "none",
-      "tunnel-path": "none",
-      "tunnel-service-track": "none",
-      "tunnel-minor": "none",
-      "tunnel-secondary-tertiary": "none",
-      "tunnel-trunk-primary": "none",
-      "tunnel-motorway": "none",
-      "tunnel-railway": "none",
-      "ferry": "none",
-      "aeroway-taxiway-casing": "none",
-      "aeroway-runway-casing": "none",
-      "aeroway-area": "none",
-      "aeroway-taxiway": "none",
-      "aeroway-runway": "none",
-      "highway-area": "none",
-      "highway-motorway-link-casing": "none",
-      "highway-link-casing": "none",
-      "highway-minor-casing": "none",
-      "highway-secondary-tertiary-casing": "none",
-      "highway-primary-casing": "none",
-      "highway-trunk-casing": "none",
-      "highway-motorway-casing": "none",
-      "highway-path": "none",
-      "highway-motorway-link": "none",
-      "highway-link": "none",
-      "highway-minor": "none",
-      "highway-secondary-tertiary": "none",
-      "highway-primary": "none",
-      "highway-trunk": "none",
-      "highway-motorway": "none",
-      "railway-transit": "none",
-      "railway-transit-hatching": "none",
-      "railway-service": "none",
-      "railway-service-hatching": "none",
-      "railway": "none",
-      "railway-hatching": "none",
-      "bridge-motorway-link-casing": "none",
-      "bridge-link-casing": "none",
-      "bridge-secondary-tertiary-casing": "none",
-      "bridge-trunk-primary-casing": "none",
-      "bridge-motorway-casing": "none",
-      "bridge-path-casing": "none",
-      "bridge-path": "none",
-      "bridge-motorway-link": "none",
-      "bridge-link": "none",
-      "bridge-secondary-tertiary": "none",
-      "bridge-trunk-primary": "none",
-      "bridge-motorway": "none",
-      "bridge-railway": "none",
-      "bridge-railway-hatching": "none",
-      "cablecar": "none",
-      "cablecar-dash": "none",
-      "boundary-land-level-4": "none",
-      "boundary-land-disputed": "none",
-      "boundary-water": "none",
-      "waterway-name": "none",
-      "water-name-lakeline": "none",
-      "water-name-other": "none",
-      "poi-level-3": "none",
-      "poi-level-2": "none",
-      "poi-level-1": "none",
-      "poi-railway": "none",
-      "road_oneway": "none",
-      "road_oneway_opposite": "none",
-      "highway-name-path": "none",
-      "highway-name-minor": "none",
-      "highway-name-major": "none",
-      "highway-shield": "none",
-      "highway-shield-us-interstate": "none",
-      "highway-shield-us-other": "none",
-      "airport-label-major": "none",
-      "place-other": "none",
-      "place-village": "none",
-      "place-town": "none",
-      "place-city": "none",
-      "place-city-capital": "none",
-      "place-country-other": "none",
-      "place-country-3": "none",
-      "place-country-2": "none",
-      "place-country-1": "none",
-      "place-continent": "none",
-      "omt_watermark": "none"
-    }
+    customization: { "background": "#e9d8a6", "water": "#dce3e5", "boundary-land-level-2": "#b08968" },
+    pathColor: "#706253", markerColor: "#8d7862", fontColor: '#706253', backgroundColor: '#faf3e0'
   },
   night: {
     style: "dark-matter",
-    customization: {
-      "background": "#0b121c",
-      "water": "#1a2633",
-      "boundary-land-level-2": "#4a5568",
-    }
+    customization: { "background": "#0b121c", "water": "#1a2333", "boundary-land-level-2": "#4a5568" },
+    pathColor: "#a0b3d1", markerColor: "#6c809d", fontColor: "#a0b3d1", backgroundColor: '#0b121c',
   },
   modern: {
     style: "positron",
-    customization: {
-      "background": "#f7fafc",
-      "water": "#cbd5e0",
-      "boundary-land-level-2": "#718096",
-    }
+    customization: { "background": "#f7fafc", "water": "#cbd5e0", "boundary-land-level-2": "#718096" },
+    pathColor: "#4a5568", markerColor: "#718096", fontColor: '#4a5568', backgroundColor: '#f7fafc',
   }
 };
 
-// Copy the "none" features to all styles to avoid repetition
-Object.keys(MAP_STYLES).forEach(styleName => {
-  if (styleName !== 'vintage') {
-    const vintageNones = Object.entries(MAP_STYLES.vintage.customization)
-      .filter(([_, value]) => value === 'none');
-    vintageNones.forEach(([key, value]) => {
-      MAP_STYLES[styleName].customization[key] = value;
-    });
-  }
-});
+const HIDDEN_MAP_FEATURES = {
+  "landcover-glacier": "none", "park": "none", "park-outline": "none", "landuse-cemetery": "none",
+  "landuse-hospital": "none", "landuse-school": "none", "landuse-railway": "none", "landcover-wood": "none",
+  "landcover-grass": "none", "landcover-grass-park": "none", "waterway_tunnel": "none", "waterway-other": "none",
+  "waterway-stream-canal": "none", "waterway-river": "none", "landcover-ice-shelf": "none", "building": "none",
+  "building-top": "none", "tunnel-service-track-casing": "none", "tunnel-minor-casing": "none", 
+  "tunnel-secondary-tertiary-casing": "none", "tunnel-trunk-primary-casing": "none", "tunnel-motorway-casing": "none",
+  "tunnel-path": "none", "tunnel-service-track": "none", "tunnel-minor": "none", "tunnel-secondary-tertiary": "none",
+  "tunnel-trunk-primary": "none", "tunnel-motorway": "none", "tunnel-railway": "none", "ferry": "none",
+  "aeroway-taxiway-casing": "none", "aeroway-runway-casing": "none", "aeroway-area": "none", "aeroway-taxiway": "none",
+  "aeroway-runway": "none", "highway-area": "none", "highway-motorway-link-casing": "none", "highway-link-casing": "none",
+  "highway-minor-casing": "none", "highway-secondary-tertiary-casing": "none", "highway-primary-casing": "none",
+  "highway-trunk-casing": "none", "highway-motorway-casing": "none", "highway-path": "none", 
+  "highway-motorway-link": "none", "highway-link": "none", "highway-minor": "none", "highway-secondary-tertiary": "none",
+  "highway-primary": "none", "highway-trunk": "none", "highway-motorway": "none", "railway-transit": "none",
+  "railway-transit-hatching": "none", "railway-service": "none", "railway-service-hatching": "none", "railway": "none",
+  "railway-hatching": "none", "bridge-motorway-link-casing": "none", "bridge-link-casing": "none",
+  "bridge-secondary-tertiary-casing": "none", "bridge-trunk-primary-casing": "none", "bridge-motorway-casing": "none",
+  "bridge-path-casing": "none", "bridge-path": "none", "bridge-motorway-link": "none", "bridge-link": "none",
+  "bridge-secondary-tertiary": "none", "bridge-trunk-primary": "none", "bridge-motorway": "none", "bridge-railway": "none",
+  "bridge-railway-hatching": "none", "cablecar": "none", "cablecar-dash": "none", "boundary-land-level-4": "none",
+  "boundary-land-disputed": "none", "boundary-water": "none", "waterway-name": "none", "water-name-lakeline": "none",
+  "water-name-other": "none", "poi-level-3": "none", "poi-level-2": "none", "poi-level-1": "none", "poi-railway": "none",
+  "road_oneway": "none", "road_oneway_opposite": "none", "highway-name-path": "none", "highway-name-minor": "none",
+  "highway-name-major": "none", "highway-shield": "none", "highway-shield-us-interstate": "none", 
+  "highway-shield-us-other": "none", "airport-label-major": "none", "place-other": "none", "place-village": "none",
+  "place-town": "none", "place-city": "none", "place-city-capital": "none", "place-country-other": "none",
+  "place-country-3": "none", "place-country-2": "none", "place-country-1": "none", "place-continent": "none",
+  "omt_watermark": "none"
+};
 
-// ------------------ VERCEL HANDLER ------------------
+Object.values(MAP_STYLES).forEach(style => Object.assign(style.customization, HIDDEN_MAP_FEATURES));
+
+// ------------------ IDEMPOTENCY FUNCTIONS ------------------
+
+async function checkIfOrderProcessed(orderId) {
+  // Check in-memory cache first (fast)
+  if (processedOrders.has(orderId)) {
+    console.log(`🔄 Order ${orderId} already processed (in-memory cache)`);
+    return true;
+  }
+  
+  // Check if blob exists (persistent across cold starts)
+  try {
+    const { blobs } = await list({ prefix: `orders/${orderId}.png` });
+    if (blobs.length > 0) {
+      console.log(`🔄 Order ${orderId} already processed (blob exists)`);
+      processedOrders.add(orderId); // Add to cache
+      return true;
+    }
+  } catch (error) {
+    console.log(`⚠️ Error checking blob existence: ${error.message}`);
+  }
+  
+  return false;
+}
+
+function markOrderAsProcessed(orderId) {
+  processedOrders.add(orderId);
+  console.log(`✅ Order ${orderId} marked as processed`);
+}
+
+// ------------------ MAIN HANDLER ------------------
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
-    return res.status(200).send("Flight Path Backend is running.");
+    return res.status(200).send("Flight Path Backend is running. Please use POST for orders.");
   }
 
   try {
-    // Extract order data from Shopify webhook
     const orderData = req.body || {};
-    const orderId = orderData.id || `no-id-${Date.now()}`;
+    const orderId = orderData.id || `test-order-${Date.now()}`;
+    
+    console.log(`🚀 New request received for order: ${orderId}`);
+    
+    // IDEMPOTENCY CHECK - Skip if already processed
+    if (await checkIfOrderProcessed(orderId)) {
+      const existingUrl = `https://ekvwguvoujope9gh.public.blob.vercel-storage.com/orders/${orderId}.png`;
+      return res.status(200).json({ 
+        success: true, 
+        imageUrl: existingUrl,
+        message: "Order already processed, returning existing image"
+      });
+    }
 
-    console.log(`--- New Order Received: ${orderId} ---`);
+    console.log(`✨ Processing new order: ${orderId}`);
 
-    // Extract personalization properties for custom map
     const properties = orderData.line_items?.[0]?.properties || [];
     const fromCode = properties.find((p) => p.name === "From")?.value;
     const toCode = properties.find((p) => p.name === "To")?.value;
-    const style = properties.find((p) => p.name === "Style")?.value || "vintage";
+    const styleName = properties.find((p) => p.name === "Style")?.value || "vintage";
 
-    // Validate required properties
-    if (!fromCode || !toCode) {
-      throw new Error("Missing required properties (From, To).");
-    }
+    if (!fromCode || !toCode) throw new Error("Missing 'From' or 'To' airport codes.");
+    console.log(`Processing flight: ${fromCode} -> ${toCode} with style '${styleName}'`);
 
-    console.log(`Processing: ${fromCode} -> ${toCode} (${style})`);
-
-    // Resolve airport coordinates
     const airportData = getAirportDatabase();
     const fromAirport = airportData[fromCode];
     const toAirport = airportData[toCode];
-    
-    if (!fromAirport || !toAirport) {
-      throw new Error(`Invalid airport codes: ${fromCode} or ${toCode}`);
-    }
+    if (!fromAirport || !toAirport) throw new Error(`Invalid airport codes: ${fromCode} or ${toCode}.`);
 
-    // Step 1: Fetch the base map from Geoapify
-    const baseMapBuffer = await fetchGeoapifyMap(fromAirport, toAirport, style);
+    const style = MAP_STYLES[styleName] || MAP_STYLES.vintage;
 
-    // Step 2: Resize to final dimensions
-    const finalImageBuffer = await Sharp(baseMapBuffer)
-      .resize(MAP_CONFIG.finalWidth, MAP_CONFIG.finalHeight, {
-        fit: 'fill',
-        kernel: 'lanczos3'
+    // Generate base poster
+    const projection = createD3Projection(fromAirport, toAirport);
+    const baseMapBuffer = await fetchBaseMapBuffer(projection, styleName);
+    const mapOverlaySvg = generateMapOverlaySVG(projection, fromAirport, toAirport, styleName);
+    const mapOverlayBuffer = await Sharp(Buffer.from(mapOverlaySvg)).png().toBuffer();
+
+    const basePosterBuffer = await Sharp({
+        create: {
+          width: POSTER_CONFIG.width,
+          height: POSTER_CONFIG.height,
+          channels: 4,
+          background: style.backgroundColor || POSTER_CONFIG.backgroundColor,
+        },
       })
-      .png({ quality: 95, compressionLevel: 6 })
+      .composite([
+        { input: baseMapBuffer, top: POSTER_CONFIG.mapMargin.top, left: POSTER_CONFIG.mapMargin.left },
+        { input: mapOverlayBuffer, top: POSTER_CONFIG.mapMargin.top, left: POSTER_CONFIG.mapMargin.left },
+      ])
+      .png({ quality: 95 })
       .toBuffer();
 
-    // FIXED: Calculate map bounds with correct parameters
-    const mapBounds = getMapBounds(fromAirport, toAirport, MAP_CONFIG.finalWidth, MAP_CONFIG.finalHeight);
-
-    // UNCOMMENT FOR PIXEL CONVERSION DEBUGGING
-    const toAirportCoords = geoToPixel(toAirport.lat, toAirport.lon, mapBounds);
-    const fromAirportCoords = geoToPixel(fromAirport.lat, fromAirport.lon, mapBounds);
-    console.log(`From airport pixel coords: x=${fromAirportCoords.x}, y=${fromAirportCoords.y}`);
-    console.log(`To airport pixel coords: x=${toAirportCoords.x}, y=${toAirportCoords.y}`);
-
-    // Save data to transfer to python
-    const pythonData = {
-      mapBounds: mapBounds,
-      toAirportCoords: toAirportCoords,
-      fromAirportCoords: fromAirportCoords,
-      imagePath: 'path/to/your/map/image.png' // path to the generated map image
-    };  
-
-    // FIXED: Use Vercel Blob storage instead of fs.writeFileSync
-    const jsonfilename = `orders/${orderId}.json`;
-    const { url: jsonurl } = await put(jsonfilename, JSON.stringify(pythonData), {
-      access: "public",
-    });
-
-    // Step 3: Upload to Vercel Blob storage
-    const imagefilename = `orders/${orderId}.png`;
-    const { url } = await put(imagefilename, finalImageBuffer, {
+    // Upload base poster
+    const filename = `orders/${orderId}.png`;
+    const { url } = await put(filename, basePosterBuffer, {
       access: "public",
       contentType: "image/png",
+      allowOverwrite: true,
     });
 
-    console.log("✅ JSON data saved to:", jsonurl);
-    console.log("✅ Map image saved to:", url);
+    console.log("✅ Base poster generated:", url);
+    
+    // Mark as processed BEFORE calling text service (to prevent race conditions)
+    markOrderAsProcessed(orderId);
 
-    return res.status(200).json({ success: true, imageUrl: url, jsonUrl: jsonurl });
+    // Add text overlay
+    try {
+      console.log("📝 Adding text overlay...");
+      const textServiceUrl = new URL('/api/add_text', `https://${req.headers.host}`).toString();
+      
+      const line1Text = properties.find((p) => p.name === "Line 1")?.value || "";
+      const line2Text = properties.find((p) => p.name === "Line 2")?.value || "";
+
+      const textServicePayload = {
+        imageUrl: url,
+        line1: line1Text,
+        line2: line2Text,
+        style: {
+            fontColor: style.fontColor || POSTER_CONFIG.fontColor,
+            mapMargin: POSTER_CONFIG.mapMargin
+        }
+      };
+
+      const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
+      if (!blobToken) {
+          throw new Error("BLOB_READ_WRITE_TOKEN not set");
+      }
+
+      const textServiceResponse = await fetch(textServiceUrl, {
+        method: 'POST',
+        headers: { 
+            'Content-Type': 'application/json',
+            'x-vercel-blob-read-write-token': blobToken
+        },
+        body: JSON.stringify(textServicePayload)
+      });
+
+      if (!textServiceResponse.ok) {
+        const errorBody = await textServiceResponse.text();
+        throw new Error(`Text service failed: ${errorBody}`);
+      }
+      
+      const result = await textServiceResponse.json();
+      console.log("✅ Text overlay completed:", result);
+
+    } catch (textErr) {
+      console.error("❌ Text overlay error:", textErr.message);
+      // Continue - we at least have the base poster
+    }
+
+    return res.status(200).json({ success: true, imageUrl: url });
+
   } catch (err) {
-    console.error("--- ERROR ---", err);
-    return res.status(500).send(`Error generating map: ${err.message}`);
+    console.error("❌ FATAL ERROR:", err);
+    return res.status(500).send(`Error: ${err.message}`);
   }
 }
 
-// ------------------ Geographical Coordinates to Pixel Coordinates
+// ------------------ HELPER FUNCTIONS ------------------
 
-function getMapBounds(fromAirport, toAirport, mapWidth, mapHeight) {
-    // Find centre point coordinates
-    const adjustedCenter = handleAntimeridianCenter(fromAirport, toAirport);
-
-    // Get zoom level
-    const zoom = calculateOptimalZoom(fromAirport, toAirport);
-    
-    // Calculate resolution (meters per pixel at this zoom level)
-    const resolution = EARTH_CIRCUMFERENCE / Math.pow(2, zoom + 8);
-    
-    // Calculate the geographical extent
-    const metersPerPixelX = resolution * Math.cos(adjustedCenter.lat * Math.PI / 180);
-    const metersPerPixelY = resolution;
-    
-    // Half dimensions in meters
-    const halfWidthMeters = (mapWidth / 2) * metersPerPixelX;
-    const halfHeightMeters = (mapHeight / 2) * metersPerPixelY;
-    
-    // Convert center to Web Mercator
-    const centerX = adjustedCenter.lon * EARTH_RADIUS * Math.PI / 180;
-    const centerY = EARTH_RADIUS * Math.log(Math.tan(Math.PI / 4 + adjustedCenter.lat * Math.PI / 360));
-    
-    // Calculate bounds in Web Mercator
-    const leftBound = centerX - halfWidthMeters;
-    const rightBound = centerX + halfWidthMeters;
-    const topBound = centerY + halfHeightMeters;
-    const bottomBound = centerY - halfHeightMeters;
-    
-    return { leftBound, rightBound, topBound, bottomBound, mapWidth, mapHeight };
+function createD3Projection(fromAirport, toAirport) {
+  const projection = geoMercator();
+  const geoJsonFeature = { type: "MultiPoint", coordinates: [[fromAirport.lon, fromAirport.lat], [toAirport.lon, toAirport.lat]] };
+  const padding = MAP_IMAGE_CONFIG.padding;
+  projection.fitExtent(
+    [[padding, padding], [MAP_IMAGE_CONFIG.width - padding, MAP_IMAGE_CONFIG.height - padding]],
+    geoJsonFeature
+  );
+  return projection;
 }
 
-// FIXED: Pixel coordinates function - removed incorrect parameter usage
-function geoToPixel(lat, lng, bounds) {
-    // Convert target coordinates to Web Mercator
-    const targetX = lng * EARTH_RADIUS * Math.PI / 180;
-    const targetY = EARTH_RADIUS * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
-    
-    // Convert to pixel coordinates using the bounds
-    const pixelX = ((targetX - bounds.leftBound) / (bounds.rightBound - bounds.leftBound)) * bounds.mapWidth;
-    const pixelY = ((bounds.topBound - targetY) / (bounds.topBound - bounds.bottomBound)) * bounds.mapHeight;
-    
-    return { x: Math.round(pixelX), y: Math.round(pixelY) };
+function generateMapOverlaySVG(projection, fromAirport, toAirport, styleName) {
+  const style = MAP_STYLES[styleName] || MAP_STYLES.vintage;
+  const flightPathGeoJson = { type: "LineString", coordinates: [[fromAirport.lon, fromAirport.lat], [toAirport.lon, toAirport.lat]] };
+  const pathGenerator = geoPath().projection(projection);
+  const pathData = pathGenerator(flightPathGeoJson);
+  const pathLayer = `<path d="${pathData}" fill="none" stroke="${style.pathColor}" stroke-width="6" stroke-linecap="round" stroke-dasharray="12, 12" />`;
+  const [fromX, fromY] = projection([fromAirport.lon, fromAirport.lat]);
+  const [toX, toY] = projection([toAirport.lon, toAirport.lat]);
+  const markerLayer = `<circle cx="${fromX}" cy="${fromY}" r="12" fill="${style.markerColor}" /><circle cx="${toX}" cy="${toY}" r="12" fill="${style.markerColor}" />`;
+
+  return `<svg width="${MAP_IMAGE_CONFIG.width}" height="${MAP_IMAGE_CONFIG.height}" xmlns="http://www.w3.org/2000/svg">${pathLayer}${markerLayer}</svg>`;
 }
 
-// ------------------ GEOAPIFY API INTEGRATION ------------------
-
-async function fetchGeoapifyMap(fromAirport, toAirport, styleName) {
-  // Calculate appropriate zoom level
-  const zoom = calculateOptimalZoom(fromAirport, toAirport);
-
-  // Handle antimeridian crossing for trans-Pacific routes
-  const adjustedCenter = handleAntimeridianCenter(fromAirport, toAirport);
+async function fetchBaseMapBuffer(projection, styleName) {
+  const topLeft = projection.invert([0, 0]);
+  const bottomRight = projection.invert([MAP_IMAGE_CONFIG.width, MAP_IMAGE_CONFIG.height]);
   
-  // Get style configuration
+  const [minLon, maxLat] = topLeft;
+  const [maxLon, minLat] = bottomRight;
+
+  const area = `rect:${minLon},${minLat},${maxLon},${maxLat}`;
+  console.log(`Fetching map for area: ${area}`);
+  
   const styleConfig = MAP_STYLES[styleName] || MAP_STYLES.vintage;
-  
-  // Build style customization string
   const styleCustomization = Object.entries(styleConfig.customization)
     .map(([key, value]) => `${key}:${value}`)
     .join('|');
 
-  // Build Geoapify URL
   const url = new URL('https://maps.geoapify.com/v1/staticmap');
   url.searchParams.append('style', styleConfig.style);
-  url.searchParams.append('width', MAP_CONFIG.width);
-  url.searchParams.append('height', MAP_CONFIG.height);
-  url.searchParams.append('center', `lonlat:${adjustedCenter.lon},${adjustedCenter.lat}`);
-  url.searchParams.append('zoom', zoom);
+  url.searchParams.append('width', BASE_MAP_CONFIG.width);
+  url.searchParams.append('height', BASE_MAP_CONFIG.height);
+  url.searchParams.append('area', area); 
   url.searchParams.append('styleCustomization', styleCustomization);
-  url.searchParams.append('scaleFactor', MAP_CONFIG.scaleFactor);
+  url.searchParams.append('scaleFactor', BASE_MAP_CONFIG.scaleFactor);
   url.searchParams.append('apiKey', GEOAPIFY_API_KEY);
 
-  console.log(`Fetching map from Geoapify: center=${adjustedCenter.lon},${adjustedCenter.lat}, zoom=${zoom}`);
-
-  try {
-    const response = await fetch(url.toString());
-    
-    if (!response.ok) {
-      const errorBody = await response.text();
-      throw new Error(`Geoapify API error: ${response.status} ${response.statusText} - ${errorBody}`);
-    }
-
-    const buffer = Buffer.from(await response.arrayBuffer());
-    console.log(`Successfully fetched map (${buffer.length} bytes)`);
-    
-    return buffer;
-  } catch (error) {
-    console.error('Error fetching map from Geoapify:', error);
-    throw new Error(`Failed to fetch map: ${error.message}`);
+  const response = await fetch(url.toString());
+  if (!response.ok) {
+    const errorBody = await response.text();
+    throw new Error(`Geoapify API error: ${response.status} ${response.statusText} - ${errorBody}`);
   }
+  
+  const buffer = Buffer.from(await response.arrayBuffer());
+  console.log(`Map fetched: ${buffer.length} bytes`);
+  return buffer;
 }
 
-// Calculate optimal zoom level for Geoapify based on distance between airports
-function calculateOptimalZoom(fromAirport, toAirport) {
-  // Calculate distance between airports
-  const from = turf.point([fromAirport.lon, fromAirport.lat]);
-  const to = turf.point([toAirport.lon, toAirport.lat]);
-  const distance = turf.distance(from, to, { units: 'kilometers' });
-
-  console.log(`Distance between airports: ${distance.toFixed(0)} km`);
-
-  // Zoom level mapping based on distance
-  // These values are tuned for 4080x2040 resolution with buffer
-  if (distance < 500) return 8;
-  if (distance < 1000) return 7;
-  if (distance < 2000) return 6;
-  if (distance < 3000) return 5.5;
-  if (distance < 5000) return 5;
-  if (distance < 7000) return 4.5;
-  if (distance < 10000) return 4;
-  if (distance < 15000) return 3.5;
-  return 3; // For intercontinental flights
-}
-
-// Handle center point for routes crossing the international date line
-function handleAntimeridianCenter(fromAirport, toAirport) {
-  let centerLon = (fromAirport.lon + toAirport.lon) / 2;
-  let centerLat = (fromAirport.lat + toAirport.lat) / 2;
-
-  // Check if crossing the antimeridian
-  if (Math.abs(fromAirport.lon - toAirport.lon) > 180) {
-    console.log("Handling trans-Pacific route crossing antimeridian");
-    
-    // Adjust longitude calculation for shorter path
-    if (fromAirport.lon > 0 && toAirport.lon < 0) {
-      centerLon = ((fromAirport.lon + (toAirport.lon + 360)) / 2) % 360;
-      if (centerLon > 180) centerLon -= 360;
-    } else if (fromAirport.lon < 0 && toAirport.lon > 0) {
-      centerLon = ((fromAirport.lon + 360 + toAirport.lon) / 2) % 360;
-      if (centerLon > 180) centerLon -= 360;
-    }
-  }
-
-  return { lon: centerLon, lat: centerLat };
-}
-
-// ------------------ AIRPORT DATA ------------------
-
-// Airport database - expand as needed
 function getAirportDatabase() {
   return {
     LHR: { name: "London Heathrow", lat: 51.47, lon: -0.4543 },
