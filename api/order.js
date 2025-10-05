@@ -17,6 +17,9 @@ let airportDatabase = null;
 // ------------------ CONFIGURATION ------------------
 const GEOAPIFY_API_KEY = process.env.GEOAPIFY_API_KEY || "0162fc7728614ac6b1b1eea1172c27de";
 
+// Control Point Value
+const CPV = 0.10;
+
 const POSTER_CONFIG = {
   width: 4800,
   height: 3600,
@@ -34,27 +37,33 @@ const MAP_IMAGE_CONFIG = {
 const BASE_MAP_CONFIG = { width: 4080, height: 2040, scaleFactor: 1 };
 
 const MAP_STYLES = {
-  vintage: {
+  Porcelain: {
     style: "osm-bright-smooth",
-    customization: { "background": "#e9d8a6", "water": "#dce3e5", "boundary-land-level-2": "#b08968" },
-    pathColor: "#706253", markerColor: "#8d7862", fontColor: '#706253', backgroundColor: '#faf3e0'
+    customization: { "background": "#f2f4f7", "water": "#e8edf2", "water-offset": "#d0d6db", "boundary-land-level-2": "#e0e0e0" },
+    pathColor: "#36454F", markerColor: "#36454F", fontColor: '#36454F', backgroundColor: '#FFFFFF'
   },
-  night: {
-    style: "dark-matter",
-    customization: { "background": "#0b121c", "water": "#1a2333", "boundary-land-level-2": "#4a5568" },
-    pathColor: "#a0b3d1", markerColor: "#6c809d", fontColor: "#a0b3d1", backgroundColor: '#0b121c',
+  Heritage: {
+    style: "osm-bright-smooth",
+    customization: { "background": "#e4e9e1", "water": "#d5e0e5", "water-offset": "#bcc6cb", "boundary-land-level-2": "#c8cec4" },
+    pathColor: "#5C4033", markerColor: "#5C4033", fontColor: '#5C4033', backgroundColor: '#FFFFFF'
   },
-  modern: {
-    style: "positron",
-    customization: { "background": "#f7fafc", "water": "#cbd5e0", "boundary-land-level-2": "#718096" },
-    pathColor: "#4a5568", markerColor: "#718096", fontColor: '#4a5568', backgroundColor: '#f7fafc',
+  Graphite: {
+    style: "osm-bright-smooth",
+    customization: { "background": "#efefef", "water": "#d8dce0", "water-offset": "#c0c5c9", "boundary-land-level-2": "#d3d3d3" },
+    pathColor: "#000000", markerColor: "#000000", fontColor: '#000000', backgroundColor: '#FFFFFF'
+  },
+  Nocturne: {
+    style: "osm-bright-smooth",
+    customization: { "background": "#3a3a3a", "water": "#2c3539", "water-offset": "#212121", "boundary-land-level-2": "#555555" },
+    pathColor: "#F5F5F5", markerColor: "#F5F5F5", fontColor: '#F5F5F5', backgroundColor: '#212121'
   }
 };
 
 const USA_STATE_BOUNDARY_COLORS = {
-  vintage: '#c7a88f',
-  night: '#647085',
-  modern: '#909db1'
+  Porcelain: '#EAEAEA',
+  Heritage: '#D8DCD5',
+  Graphite: '#DDDDDD',
+  Nocturne: '#4D4D4D'
 };
 
 const HIDDEN_MAP_FEATURES = {
@@ -161,10 +170,15 @@ export default async function handler(req, res) {
 
         // Idempotency Check, etc. (omitted for brevity)
 
+        // RETRIEVE VALUES FROM SHOPIFY ORDER
         const properties = orderData.line_items?.[0]?.properties || [];
-        const fromCode = properties.find((p) => p.name === "From")?.value;
-        const toCode = properties.find((p) => p.name === "To")?.value;
-        const styleName = properties.find((p) => p.name === "Style")?.value || "vintage";
+
+        // Safely find the value, convert it to uppercase, or fall back to an empty string.
+        const fromCode = properties.find((p) => p.name === "Airport 1")?.value?.toUpperCase() || '';
+        const toCode = properties.find((p) => p.name === "Airport 2")?.value?.toUpperCase() || '';
+
+        // This line is safe, but adding a fallback is good practice.
+        const styleName = properties.find((p) => p.name === "Style")?.value || 'porcelain';
 
         if (!fromCode || !toCode) throw new Error("Missing 'From' or 'To' airport codes.");
         console.log(`Processing flight: ${fromCode} -> ${toCode} with style '${styleName}'`);
@@ -174,7 +188,7 @@ export default async function handler(req, res) {
         if (!fromAirport || !toAirport) throw new Error(`Invalid or unknown airport codes: ${fromCode} or ${toCode}.`);
         
         const isUSADomestic = fromAirport.country === 'US' && toAirport.country === 'US';
-        const style = MAP_STYLES[styleName] || MAP_STYLES.vintage;
+        const style = MAP_STYLES[styleName];
         const projection = createD3Projection(fromAirport, toAirport);
         const baseMapBuffer = await fetchBaseMapBuffer(projection, styleName, isUSADomestic);
         const mapOverlaySvg = generateMapOverlaySVG(projection, fromAirport, toAirport, styleName);
@@ -205,6 +219,8 @@ export default async function handler(req, res) {
     
           const textServicePayload = {
             imageUrl: url,
+            airport1: fromCode,
+            airport2 : toCode,
             line1: line1Text,
             line2: line2Text,
             style: {
@@ -253,20 +269,56 @@ export default async function handler(req, res) {
 // (createD3Projection, generateMapOverlaySVG, etc. are unchanged and removed for brevity)
 // REMOVED: The getAirportDatabase() function is no longer needed.
 function isLongHaulPath(fromAirport, toAirport) {
-  return Math.abs(fromAirport.lon - toAirport.lon) > 170;
+  return Math.abs(fromAirport.lon - toAirport.lon) > 120;
 }
+
+// Replace your createD3Projection function with this version
 
 function createD3Projection(fromAirport, toAirport) {
   const projection = geoMercator();
 
   if (isLongHaulPath(fromAirport, toAirport)) {
     console.log("Long-haul flight detected, using world view projection.");
-    projection
-      .scale(650) 
-      .translate([BASE_MAP_CONFIG.width / 2, BASE_MAP_CONFIG.height / 2 + 350]);
+    
+    // Calculate the control point for the bezier curve
+    const midLon = (fromAirport.lon + toAirport.lon) / 2;
+    const midLat = (fromAirport.lat + toAirport.lat) / 2;
+    
+    // The control point needs to be offset perpendicular to the flight path
+    // This is an approximation - the actual curve peak
+    const latSpan = Math.abs(toAirport.lat - fromAirport.lat);
+    const lonSpan = Math.abs(toAirport.lon - fromAirport.lon);
+    
+    // Offset the control point northward (for the arc peak)
+    // Use a percentage of the span for the offset
+    const controlPointOffset = Math.max(latSpan, lonSpan) * CPV;
+    const controlLat = midLat + controlPointOffset;
+    
+    // Create a MultiPoint feature that includes the control point
+    const geoJsonFeature = {
+      type: "MultiPoint",
+      coordinates: [
+        [fromAirport.lon, fromAirport.lat],
+        [midLon, controlLat], // Include the curve's peak
+        [toAirport.lon, toAirport.lat]
+      ]
+    };
+    
+    const padding = MAP_IMAGE_CONFIG.padding;
+    projection.fitExtent(
+      [[padding, padding], [MAP_IMAGE_CONFIG.width - padding, MAP_IMAGE_CONFIG.height - padding]],
+      geoJsonFeature
+    );
+    
   } else {
     console.log("Regional flight detected, fitting projection to extent.");
-    const geoJsonFeature = { type: "MultiPoint", coordinates: [[fromAirport.lon, fromAirport.lat], [toAirport.lon, toAirport.lat]] };
+    const geoJsonFeature = {
+      type: "MultiPoint",
+      coordinates: [
+        [fromAirport.lon, fromAirport.lat],
+        [toAirport.lon, toAirport.lat]
+      ]
+    };
     const padding = MAP_IMAGE_CONFIG.padding;
     projection.fitExtent(
       [[padding, padding], [MAP_IMAGE_CONFIG.width - padding, MAP_IMAGE_CONFIG.height - padding]],
@@ -276,8 +328,9 @@ function createD3Projection(fromAirport, toAirport) {
   return projection;
 }
 
+// Also update your generateMapOverlaySVG to use the same control point calculation
 function generateMapOverlaySVG(projection, fromAirport, toAirport, styleName) {
-  const style = MAP_STYLES[styleName] || MAP_STYLES.vintage;
+  const style = MAP_STYLES[styleName];
   const [fromX, fromY] = projection([fromAirport.lon, fromAirport.lat]);
   const [toX, toY] = projection([toAirport.lon, toAirport.lat]);
 
@@ -285,14 +338,30 @@ function generateMapOverlaySVG(projection, fromAirport, toAirport, styleName) {
 
   if (isLongHaulPath(fromAirport, toAirport)) {
     console.log("Generating aesthetic arc for long-haul flight.");
-    const midX = (fromX + toX) / 2;
-    const midY = (fromY + toY) / 2;
-    const controlY = midY - Math.abs(toX - fromX) * 0.1; 
-    const pathData = `M ${fromX} ${fromY} Q ${midX} ${controlY} ${toX} ${toY}`;
+    
+    // Use the same control point calculation as in createD3Projection
+    const midLon = (fromAirport.lon + toAirport.lon) / 2;
+    const midLat = (fromAirport.lat + toAirport.lat) / 2;
+    const latSpan = Math.abs(toAirport.lat - fromAirport.lat);
+    const lonSpan = Math.abs(toAirport.lon - fromAirport.lon);
+    //"VALUE ON LINE BELOW IS BEING CHANGED FOR TESTING"
+    const controlPointOffset = Math.max(latSpan, lonSpan) * CPV;
+    const controlLat = midLat + controlPointOffset;
+    
+    // Project the control point
+    const [controlX, controlY] = projection([midLon, controlLat]);
+    
+    const pathData = `M ${fromX} ${fromY} Q ${controlX} ${controlY} ${toX} ${toY}`;
     pathLayer = `<path d="${pathData}" fill="none" stroke="${style.pathColor}" stroke-width="6" stroke-linecap="round" stroke-dasharray="12, 12" />`;
   } else {
     console.log("Generating geodesic path for regional flight.");
-    const flightPathGeoJson = { type: "LineString", coordinates: [[fromAirport.lon, fromAirport.lat], [toAirport.lon, toAirport.lat]] };
+    const flightPathGeoJson = {
+      type: "LineString",
+      coordinates: [
+        [fromAirport.lon, fromAirport.lat],
+        [toAirport.lon, toAirport.lat]
+      ]
+    };
     const pathGenerator = geoPath().projection(projection);
     const pathData = pathGenerator(flightPathGeoJson);
     pathLayer = `<path d="${pathData}" fill="none" stroke="${style.pathColor}" stroke-width="6" stroke-linecap="round" stroke-dasharray="12, 12" />`;
@@ -313,7 +382,7 @@ async function fetchBaseMapBuffer(projection, styleName, isUSADomestic) {
   const area = `rect:${minLon},${minLat},${maxLon},${maxLat}`;
   console.log(`Fetching map for area: ${area}`);
   
-  const styleConfig = MAP_STYLES[styleName] || MAP_STYLES.vintage;
+  const styleConfig = MAP_STYLES[styleName];
   
   const styleCustomizationObject = { ...styleConfig.customization };
 
