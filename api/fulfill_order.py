@@ -9,8 +9,8 @@ from urllib.parse import urlparse
 from vercel_blob import put
 
 # --- CONFIGURATION ---
-PRODIGI_API_KEY = os.environ.get("TEST_PRODIGI_API_KEY")
-PRODIGI_API_URL = "https://api.sandbox.prodigi.com/v4.0/Orders"
+PRODIGI_API_KEY = os.environ.get("PRODIGI_API_KEY")
+PRODIGI_API_URL = "https://api.prodigi.com/v4.0/Orders"
 
 SKU_MAP = {
     "FPS-POSTER": {"sku": "GLOBAL-FAP-12X16"},
@@ -82,7 +82,7 @@ def create_prodigi_order(shipping_address, shopify_order, final_image_url, prodi
         "recipient": {"name": shipping_address.get("name"), "address": { "line1": shipping_address.get("address1"),"line2": shipping_address.get("address2"),"postalOrZipCode": shipping_address.get("zip"),"countryCode": shipping_address.get("country_code"),"townOrCity": shipping_address.get("city"),"stateOrCounty": shipping_address.get("province_code")}},
         "items": [item_data]
     }
-    headers = {"X-API-Key": PRODIGI_API_KEY, "Content-Type": "application/json", "Idempotency-Key": f"shopify-order-{shopify_order.get('id')}"}
+    headers = {"X-API-Key": PRODIGI_API_KEY, "Content-Type": "application/json", "Idempotency-Key": f"shopify-order-{shopify_order.get("order_number")}"}
     try:
         print("Attempting to send the following data to Prodigi:")
         print(json.dumps(prodigi_order_data, indent=2))

@@ -206,7 +206,7 @@ export default async function handler(req, res) {
 
     try {
         const orderData = req.body || {};
-        const orderId = orderData.id;
+        const orderId = orderData.order_number;
         
         if (!orderId) {
             throw new Error("Shopify Order ID not found in webhook body.");
