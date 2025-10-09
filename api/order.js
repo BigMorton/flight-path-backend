@@ -37,7 +37,7 @@ const MAP_IMAGE_CONFIG = {
 const BASE_MAP_CONFIG = { width: 4080, height: 2040, scaleFactor: 1 };
 
 const MAP_STYLES = {
-  Porcelain: {
+  Porcelain: {  
     style: "osm-bright-smooth",
     customization: { "background": "#f2f4f7", "water": "#d1dfff", "water-offset": "#d0d6db", "boundary-land-level-2": "#e0e0e0", "boundary-land-level-4": "none" },
     pathColor: "#36454F", markerColor: "#36454F", fontColor: '#36454F', backgroundColor: '#FFFFFF'

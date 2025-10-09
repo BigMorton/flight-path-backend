@@ -9,8 +9,8 @@ from urllib.parse import urlparse
 from vercel_blob import put
 
 # --- CONFIGURATION ---
-PRODIGI_API_KEY = os.environ.get("PRODIGI_API_KEY")
-PRODIGI_API_URL = "https://api.prodigi.com/v4.0/Orders"
+PRODIGI_API_KEY = os.environ.get("TEST_PRODIGI_API_KEY")
+PRODIGI_API_URL = "https://api.sandbox.prodigi.com/v4.0/Orders"
 
 SKU_MAP = {
     "FPS-POSTER": {"sku": "GLOBAL-FAP-12X16"},
@@ -28,6 +28,13 @@ LINE_2_X, LINE_2_Y = 360, 3140
 FONT_DIR = os.path.join(os.path.dirname(__file__), 'fonts')
 FONT_PATH_BOLD = os.path.join(FONT_DIR, 'PlayfairDisplay-Regular.ttf')
 FONT_PATH_REGULAR = os.path.join(FONT_DIR, 'Montserrat-Regular.ttf')
+
+STYLE_MAP = {
+    "Porcelain": {"fontColor": "#36454F"},
+    "Heritage": {"fontColor": "#5C4033"},
+    "Graphite": {"fontColor": "#000000"},
+    "Nocturne": {"fontColor": "#F5F5F5"},
+}
 
 
 # --- HELPER FUNCTIONS ---
@@ -134,7 +141,14 @@ class handler(BaseHTTPRequestHandler):
             line2_text = properties.get('Line 2', '')
             airport1_text = properties.get('Airport 1', '')
             airport2_text = properties.get('Airport 2', '')
-            font_color_val = properties.get('fontColor', '#706253')
+            selected_style = properties.get('Style', 'Graphite') # Default to 'Graphite' if not found
+            font_color_info = STYLE_MAP.get(selected_style)
+            if not font_color_info:
+                print(f"[WARNING] Style '{selected_style}' not found in STYLE_MAP. Defaulting font color.")
+                # Fallback to a default color if the style from Shopify is unexpectedly not in our map
+                font_color_val = '#000000' 
+            else:
+                font_color_val = font_color_info['fontColor']
             
             print(f"[DEBUG] Line 1: '{line1_text}'")
             print(f"[DEBUG] Line 2: '{line2_text}'")
