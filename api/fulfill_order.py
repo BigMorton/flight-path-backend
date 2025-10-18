@@ -9,13 +9,13 @@ from urllib.parse import urlparse
 from vercel_blob import put
 
 # --- CONFIGURATION ---
-PRODIGI_API_KEY = os.environ.get("TEST_PRODIGI_API_KEY")
-PRODIGI_API_URL = "https://api.sandbox.prodigi.com/v4.0/Orders"
+PRODIGI_API_KEY = os.environ.get("PRODIGI_API_KEY")
+PRODIGI_API_URL = "https://api.prodigi.com/v4.0/Orders"
 
 SKU_MAP = {
     "FPS-POSTER": {"sku": "GLOBAL-FAP-12X16"},
-    "FPS-HANGER": {"sku": "POSTER-HANGER-40-12X16-LAND", "attributes": {"color": "black"}},
-    "FPS-CANVAS": {"sku" : "POSTER-HANGER-30-CAN-ROL-12X16-PORT", "attributes": {"color": "black"}},
+    "FPS-HANGER": {"sku": "POSTER-HANGER-40-12X16-LAND", "attributes": {"color": "natural"}},
+    "FPS-CANVAS": {"sku" : "POSTER-HANGER-40-CAN-ROL-12X16-LAND", "attributes": {"color": "natural"}},
     "FPS-BOARD": {"sku": "GLOBAL-BOARD-11X14-STAND-2"},
 }
 
@@ -107,6 +107,7 @@ def create_prodigi_order(shipping_address, shopify_order, final_image_url, prodi
 
 
 # --- MAIN HANDLER ---
+# --- MAIN HANDLER ---
 class handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
@@ -131,29 +132,49 @@ class handler(BaseHTTPRequestHandler):
             if not prodigi_sku_info: raise ValueError(f"No Prodigi mapping for Shopify SKU: '{shopify_sku}'.")
             
             prodigi_sku = prodigi_sku_info.get("sku")
-            attributes = prodigi_sku_info.get("attributes")
+            # --- MODIFIED: Make a copy of attributes to allow for safe modification ---
+            attributes = prodigi_sku_info.get("attributes", {}).copy()
 
             print(f"Shopify SKU '{shopify_sku}' mapped to Prodigi SKU '{prodigi_sku}'.")
             
-            # --- CORRECTED: Adding debug logging to see the exact text values being used ---
+            # --- NEW LOGIC: Extract style from variant_title and update attributes ---
+            variant_title = line_item.get("variant_title", "")
+            selected_style = 'Graphite'  # Default style if parsing fails
+            if ' / ' in variant_title:
+                try:
+                    # Style is the first part, e.g., "Nocturne / The Scroll (Canvas Print with Wooden Hanger)"
+                    selected_style = variant_title.split(" / ")[0]
+                except IndexError:
+                    print(f"[WARNING] Could not parse style from variant title: '{variant_title}'. Defaulting to Graphite.")
+            else:
+                print(f"[INFO] Variant title '{variant_title}' does not contain ' / '. Using default style.")
+
+            # Check if we need to override the hanger color for the Nocturne style
+            if selected_style == "Nocturne" and shopify_sku in ["FPS-HANGER", "FPS-CANVAS"]:
+                print(f"[INFO] Nocturne style selected for {shopify_sku}. Overriding attribute color to 'black'.")
+                attributes['color'] = 'black'
+            # --- END NEW LOGIC ---
+
+            # --- Text and Font Color Logic (now uses the correctly extracted style) ---
             print("--- [DEBUG] Text Content Verification ---")
             line1_text = properties.get('Line 1', '')
             line2_text = properties.get('Line 2', '')
             airport1_text = properties.get('Airport 1', '')
             airport2_text = properties.get('Airport 2', '')
-            selected_style = properties.get('Style', 'Graphite') # Default to 'Graphite' if not found
+            
             font_color_info = STYLE_MAP.get(selected_style)
             if not font_color_info:
                 print(f"[WARNING] Style '{selected_style}' not found in STYLE_MAP. Defaulting font color.")
-                # Fallback to a default color if the style from Shopify is unexpectedly not in our map
                 font_color_val = '#000000' 
             else:
                 font_color_val = font_color_info['fontColor']
             
+            print(f"[DEBUG] Selected Style: '{selected_style}'")
             print(f"[DEBUG] Line 1: '{line1_text}'")
             print(f"[DEBUG] Line 2: '{line2_text}'")
             print(f"[DEBUG] Airports: '{airport1_text}' to '{airport2_text}'")
             print(f"[DEBUG] Font Color: '{font_color_val}'")
+            print(f"[DEBUG] Final Prodigi Attributes: {attributes}")
             print("--- [DEBUG] End Verification ---")
 
             font_bold, font_regular, font_codes = load_fonts()
@@ -174,6 +195,7 @@ class handler(BaseHTTPRequestHandler):
             shipping_address = shopify_order.get("shipping_address")
             if not shipping_address: raise ValueError("Shipping address missing")
             
+            # The modified 'attributes' dictionary is now passed here
             prodigi_response = create_prodigi_order(shipping_address, shopify_order, final_url, prodigi_sku, attributes)
             print(f"Prodigi order created: {prodigi_response.get('outcome')}")
 

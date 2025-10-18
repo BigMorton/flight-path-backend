@@ -223,8 +223,18 @@ export default async function handler(req, res) {
         const fromCode = properties.find((p) => p.name === "Airport 1")?.value?.toUpperCase() || '';
         const toCode = properties.find((p) => p.name === "Airport 2")?.value?.toUpperCase() || '';
 
-        // This line is safe, but adding a fallback is good practice.
-        const styleName = properties.find((p) => p.name === "Style")?.value || 'porcelain';
+        const variantTitle = orderData.line_items?.[0]?.variant_title || '';
+        
+        let styleName = 'Graphite'; // Default style if parsing fails
+
+        if (variantTitle.includes(' / ')) {
+            // Split the title and take the first part (the style)
+            const styleNameRaw = variantTitle.split(' / ')[0].trim().toLowerCase();
+            // Capitalize the first letter to match the MAP_STYLES keys
+            styleName = styleNameRaw.charAt(0).toUpperCase() + styleNameRaw.slice(1);
+        } else {
+            console.warn(`[WARNING] Could not parse style from variant title: '${variantTitle}'. Defaulting to Graphite.`);
+        }
 
         if (!fromCode || !toCode) throw new Error("Missing 'From' or 'To' airport codes.");
         console.log(`Processing flight: ${fromCode} -> ${toCode} with style '${styleName}'`);
