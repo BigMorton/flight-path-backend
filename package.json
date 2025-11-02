@@ -12,6 +12,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@emailjs/nodejs": "^5.0.2",
     "@mapbox/mapbox-sdk": "^0.16.1",
     "@turf/turf": "^7.2.0",
     "@vercel/blob": "^1.1.1",

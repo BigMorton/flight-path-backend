@@ -10,6 +10,7 @@ import { geoMercator, geoPath } from "d3-geo";
 // NEW: Import Node.js built-in modules for file system and path handling.
 import fs from "fs/promises";
 import path from "path";
+import emailjs from '@emailjs/nodejs';
 
 // NEW: In-memory cache for the airport database. Will be populated on the first run.
 let airportDatabase = null;
@@ -147,6 +148,34 @@ async function loadAirportDatabase() {
     return db;
 }
 
+async function sendMultiItemAlert(orderId, itemCount, orderData) {
+    try {
+        const shopDomain = orderData.order_status_url?.split('/')[2] || 'shop';
+        const orderUrl = `https://${shopDomain}/admin/orders/${orderData.id}`;
+        
+        const templateParams = {
+            order_id: orderId,
+            item_count: itemCount,
+            order_url: orderUrl,
+            to_email: process.env.EMAILJS_RECIPIENT_EMAIL
+        };
+
+        await emailjs.send(
+            process.env.EMAILJS_SERVICE_ID,
+            process.env.EMAILJS_TEMPLATE_ID,
+            templateParams,
+            {
+                publicKey: process.env.EMAILJS_PUBLIC_KEY,
+            }
+        );
+        
+        console.log(`📧 Email alert sent for multi-item order ${orderId}`);
+        return true;
+    } catch (error) {
+        console.error('❌ Failed to send email alert:', error);
+        return false;
+    }
+}
 
 // --- MAIN HANDLER ---
 
@@ -213,6 +242,20 @@ export default async function handler(req, res) {
         }
 
         console.log(`🚀 Processing started for order: ${orderId}`);
+
+        // NEW: Check for multiple items
+        const itemCount = orderData.line_items?.length || 0;
+        if (itemCount > 1) {
+            console.log(`⚠️ Order ${orderId} contains ${itemCount} items. Skipping automated processing.`);
+            await sendMultiItemAlert(orderId, itemCount, orderData);
+            return res.status(200).json({ 
+                success: true, 
+                message: "Multi-item order requires manual processing. Alert sent." 
+            });
+        }
+
+        console.log(`✅ Order ${orderId} contains 1 item. Proceeding with automated processing.`);
+        
 
         // Idempotency Check, etc. (omitted for brevity)
 
